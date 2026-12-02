@@ -2,7 +2,8 @@
 Migration lineage plots: representative lineages of an admixed population followed back in time into its source
 populations, drawn from one migration matrix (:func:`plot_migration_lineages`), from sex-specific matrices for the
 autosomes and the X chromosome (:func:`plot_sex_biased_migration_lineages`), or for several admixed populations side
-by side (:func:`plot_lineages_by_population`).
+by side (:func:`plot_lineages_by_population`). :func:`plot_migration_time_histograms` compares the distribution of
+migration times of the autosomes and the X chromosome.
 
 The expected lineage flows are computed by :func:`compute_lineage_flows` and rounded to whole lineages by
 :func:`lineage_counts`. Migration matrices of a :func:`~tracts.driver.run_tracts` output directory can be read with
@@ -16,6 +17,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 from matplotlib.colors import to_rgba
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
 from tracts.driver_utils import get_population_colors
@@ -592,4 +595,146 @@ def plot_lineages_by_population(models: dict[str, tuple[np.ndarray, np.ndarray, 
         fig.tight_layout(rect=(0, 0, 1, 1 - 0.4 / fig.get_figheight()))
     else:
         fig.tight_layout()
+    return fig, axes
+
+
+# -------------- Migration time distributions --------------
+
+# Migration-time histograms: the first chromosome type is shaded in the ancestry colour, the others are drawn
+# as solid lines in these styles.
+CHROMOSOME_LINESTYLES = {"X": "-"}
+
+
+def migration_time_distribution(flows, source: int | None = None) -> np.ndarray:
+    """
+    Fraction of lineages that migrate at each generation (length ``T + 1``): into source population ``source``
+    (an index into the source labels), or summed over all sources if None. Lineages never assigned to a
+    source are left out.
+    """
+    leaks = np.asarray(_as_flows(flows)["leaks"])
+    return leaks.sum(axis=1) if source is None else leaks[:, source]
+
+
+def mean_migration_time(flows, source: int | None = None) -> float:
+    """
+    Mean generation at which a lineage migrates, into source population ``source`` or into any source if None
+    (NaN if no lineage migrates there).
+    """
+    dist = migration_time_distribution(flows, source)
+    total = dist.sum()
+    return float((np.arange(len(dist)) * dist).sum() / total) if total > 0 else float("nan")
+
+
+def plot_migration_time_histograms(models: dict[str, tuple[np.ndarray, np.ndarray, list[str]]],
+                                   chromosomes: tuple[str, ...] = LINEAGE_CHROMOSOMES,
+                                   panel_titles: dict[str, str] | None = None, figsize: tuple[float, float] | None = None,
+                                   panel_width: float = 2.9, panel_height: float | None = None,
+                                   allosome_label: str = "X", colors: dict | None = None,
+                                   ) -> tuple[plt.Figure, np.ndarray]:
+    """
+    Distribution of migration times, one column per admixed population and one row per source population
+    (ancestry), with the chromosome types overlaid: the percentage of lineages (all sources together) migrating
+    into that source at each generation, i.e. the escaping lineages of the flow plots, before rounding.
+    Generations run upwards as in the vertical lineage panels. Both are drawn in the ancestry colour: the
+    autosomes shaded, the X chromosome as a solid line. Dashed (autosomes) and dotted (X) lines mark the mean migration
+    time of each chromosome type, and each panel reports how much older the X mean is (in bold when it is).
+
+    Parameters
+    ----------
+    models: dict
+        ``{admixed population name: (migration_matrix_f, migration_matrix_m, source labels)}``, in column order.
+        Rows are the source labels, in order of first appearance.
+    chromosomes: tuple[str, ...]
+        Chromosome types to overlay, drawn in order (the first shaded, the others as solid lines).
+    panel_titles: dict[str, str] | None
+        ``{admixed population name: title}`` of each column; populations not in it are titled by name.
+    figsize: tuple[float, float] | None
+        Figure size; defaults to ``panel_width`` by ``panel_height`` inches per panel.
+    allosome_label: str
+        Name used for the X chromosome in the legend.
+    colors: dict | None
+        ``{source label: color}`` for the shading and row labels; defaults to
+        :func:`~tracts.driver_utils.get_population_colors`.
+
+    Returns
+    -------
+    (fig, axes)
+        ``axes`` has shape ``(number of sources, len(models))``.
+    """
+    if isinstance(chromosomes, str):
+        chromosomes = (chromosomes,)
+    sources = list(dict.fromkeys(label for _, _, labels in models.values() for label in labels))
+    if colors is None:
+        colors = get_population_colors(sources)
+    n_gen = max(np.shape(f)[0] for f, _, _ in models.values())
+    if panel_height is None:
+        panel_height = max(2.8, min(4.5, 0.12 * n_gen + 1.8))
+    n_rows, n_cols = len(sources), len(models)
+    if figsize is None:
+        figsize = (panel_width * n_cols + 0.8, panel_height * n_rows + 1.0)
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=figsize, sharey=True, squeeze=False)
+    names = {"autosome": "Autosomes", "X": f"{allosome_label} chromosome"}
+    edges = np.arange(n_gen + 1) - 0.5
+
+    for col, (pop, (mf, mm, labels)) in enumerate(models.items()):
+        flows = {chrom: compute_lineage_flows(mf, mm, chrom) for chrom in chromosomes}
+        for row, source in enumerate(sources):
+            ax = axes[row, col]
+            if source not in labels:
+                ax.text(0.5, 0.5, f"no {source} source", transform=ax.transAxes, ha="center", va="center",
+                        fontsize=11, color=INK_MUTED)
+            else:
+                j = labels.index(source)
+                means = {}
+                for i, chrom in enumerate(chromosomes):
+                    counts = migration_time_distribution(flows[chrom], j) * 100
+                    counts = np.append(counts, np.zeros(n_gen - len(counts)))
+                    means[chrom] = mean_migration_time(flows[chrom], j)
+                    color = colors.get(source, UNRESOLVED_COLOR)
+                    # Horizontal step histogram: x = lineages, y = generation (bins centred on whole generations).
+                    xs = np.concatenate([[0], np.repeat(counts, 2), [0]])
+                    ys = np.concatenate([[edges[0]], np.repeat(edges, 2)[1:-1], [edges[-1]]])
+                    if i == 0:
+                        ax.fill_betweenx(ys, 0, xs, color=color, alpha=0.4, lw=0)
+                    else:
+                        ax.plot(xs, ys, color=color, lw=1.5, ls=CHROMOSOME_LINESTYLES.get(chrom, "-"))
+                    if np.isfinite(means[chrom]):
+                        ax.axhline(means[chrom], color=color, lw=1.2, ls="--" if i == 0 else ":", zorder=3)
+                if all(np.isfinite(means.get(c, np.nan)) for c in ("autosome", "X")):
+                    diff = means["X"] - means["autosome"]
+                    diff = round(diff, 1) + 0.0  # + 0.0 turns -0.0 into 0.0 for display
+                    older = diff > 0  # highlighted when the X mean is older, as displayed
+                    ax.text(0.97, 0.98, f"mean A {means['autosome']:.1f}, {allosome_label} {means['X']:.1f}\n"
+                                        f"{allosome_label} − A {diff:+.1f} gen",
+                            transform=ax.transAxes, ha="right", va="top", fontsize=10.5,
+                            color=INK if older else INK_MUTED,
+                            fontweight="bold" if older else "normal", zorder=5,
+                            bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1.5))
+                ax.set_xlim(left=0)
+            if row == 0:
+                ax.set_title((panel_titles or {}).get(pop, pop), fontsize=14, color=INK)
+            if row == n_rows - 1:
+                ax.set_xlabel("Lineages incoming (percent)", fontsize=12.5, color=INK)
+            for side in ("top", "right"):
+                ax.spines[side].set_visible(False)
+            for side in ("left", "bottom"):
+                ax.spines[side].set_color(INK_MUTED)
+            ax.tick_params(labelsize=11, colors=INK_MUTED)
+            ax.grid(axis="x", color=BAND_COLOR, lw=0.8)
+            ax.set_axisbelow(True)
+    axes[0, 0].set_ylim(edges[0], edges[-1])
+    axes[0, 0].yaxis.set_major_locator(MaxNLocator(integer=True))
+    for row, source in enumerate(sources):
+        axes[row, 0].set_ylabel(f"{source}\nGenerations ago", fontsize=13, color=INK)
+        axes[row, 0].yaxis.label.set_color(colors.get(source, INK))
+    handles = [Patch(facecolor=UNRESOLVED_COLOR, alpha=0.4, lw=0) if i == 0
+               else Line2D([], [], color=INK_MUTED, lw=1.5, ls=CHROMOSOME_LINESTYLES.get(chrom, "-"))
+               for i, chrom in enumerate(chromosomes)]
+    labels = [names.get(chrom, chrom) + (" (shaded)" if i == 0 else " (line)")
+              for i, chrom in enumerate(chromosomes)]
+    handles += [Line2D([], [], color=INK_MUTED, lw=1.2, ls="--"), Line2D([], [], color=INK_MUTED, lw=1.2, ls=":")]
+    labels += [f"Mean, {names[chromosomes[0]].lower()}", "Mean, " + ", ".join(names.get(c, c) for c in chromosomes[1:])]
+    fig.legend(handles, labels, loc="upper center", ncol=len(labels), frameon=False, fontsize=12.5,
+               bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.45 / fig.get_figheight()))
     return fig, axes

@@ -80,7 +80,8 @@ from ruamel.yaml import YAML
 
 from tracts.driver_utils import _OUTPUT_SUBDIRS
 
-from tracts.lineage_flow_plots import LINEAGE_CHROMOSOMES as CHROMOSOMES, plot_lineages_by_population
+from tracts.lineage_flow_plots import (LINEAGE_CHROMOSOMES as CHROMOSOMES, plot_lineages_by_population,
+                                       plot_migration_time_histograms)
 from tracts.plot import read_migration_matrices_from_output, _read_optimal_likelihood
 
 script_dir = Path(os.environ["SCRIPT_DIR"])
@@ -196,6 +197,11 @@ for fit, by_pop in best.items():
         fig, _ = plot_lineages_by_population(models, chromosomes=CHROMOSOMES, n_lineages=N_LINEAGES,
                                              panel_titles=panel_titles, **LINEAGE_KWARGS)
     save(fig, f"all_pops_best_{fit}_autosome_X_lineages")
+
+    # Migration-time distributions, autosomes and X overlaid: highlights populations whose X lineages
+    # migrated earlier (further back) than their autosomal ones.
+    fig, _ = plot_migration_time_histograms(models, chromosomes=CHROMOSOMES, panel_titles=panel_titles)
+    save(fig, f"all_pops_best_{fit}_migration_times")
 
 print(f"\nPlots saved to: {save_dir}")
 PYEOF
