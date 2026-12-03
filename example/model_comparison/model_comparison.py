@@ -31,6 +31,8 @@ from tracts.phase_type.hybrid_pedigree import hybrid_pedigree_distribution
 # ---------------------------------------------------------------------------
 
 T, mu, TP = int(sys.argv[1]) if len(sys.argv) > 1 else 4, 0.1, 2
+if T <= TP:
+    sys.exit(f'T must be at least {TP + 1} for the model comparison.')
 ref = T <= 4
 out = os.path.join(HERE, 'output', f'T{T}')
 migration_matrix = np.array([[0, 0]] + [[mu, 0]] * (T - 1) + [[0, 1]], float)
@@ -66,8 +68,8 @@ def panel(key):
     rf, rm = (1, 0) if X else row  # the X chromosome does not recombine in males
     L, p = Ls[chrom], pops[pop]
 
-    # The grid ends at L, so that the last bin contains the tracts covering the whole chromosome
-    bins = np.linspace(0, L, 500)
+    # The last bin, immediately below L, only contains the tracts covering the whole chromosome
+    bins = np.append(np.linspace(0, L, 500)[:-1], [np.nextafter(L, 0), L])
 
     # Female and male migration matrices. The founding generation is not sex-biased.
     f, m = 2 * migration_matrix * phi, 2 * migration_matrix * (1 - phi)
