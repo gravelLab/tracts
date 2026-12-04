@@ -85,7 +85,7 @@ from matplotlib.lines import Line2D
 from scipy.stats import poisson
 from ruamel.yaml import YAML
 
-from tracts.driver_utils import _OUTPUT_SUBDIRS, get_population_colors, _bin_centers, _draw_migration_matrices
+from tracts.driver_utils import _OUTPUT_SUBDIRS, _bin_centers, _draw_migration_matrices
 from tracts.plot import (
     plot_admixture_from_output,
     plot_migration_matrices_from_output,
@@ -254,6 +254,10 @@ def most_recent_output_dir(pop: str, model: str, variant: str = "M") -> Path | N
     return None
 
 
+# Color of each source population, the same in every figure (as in the migration lineage flow figures).
+POP_COLORS = {"EUR": "#000000", "AMR": "#E69F00", "AFR": "#56B4E9"}
+
+
 def _draw_tract_length_panel(ax, xbins, observed_dict, predicted_dict, pop_names, pop_colors, log_scale,
                               xlabel, ylabel, panel_title, subtitle, alpha_ci,
                               title_fontsize, subtitle_fontsize, label_fontsize, tick_fontsize,
@@ -331,18 +335,7 @@ def _save_tract_length_comparison_figure(population, model_output_dirs, tract_ki
                               constrained_layout=True, squeeze=False)
     axes = axes[0]
 
-    # Build a single population->color mapping shared across every panel, from the union of
-    # population names across all panels in canonical (sorted) order. Each panel's output file
-    # can list its populations in a different order, and get_population_colors() assigns colors
-    # by list position, so computing it per-panel (from that panel's own local order) could map
-    # the same population to a different color in each panel despite the figure sharing one legend.
-    all_pop_names = []
-    for _, output_dir in model_output_dirs:
-        _, _, read_path, _ = _resolve_output_paths(output_dir, output_filename_format, save_dir)
-        for name in _read_population_names(read_path("ancestry_per_individual")):
-            if name not in all_pop_names:
-                all_pop_names.append(name)
-    pop_colors = get_population_colors(sorted(all_pop_names))
+    pop_colors = POP_COLORS
 
     population_handles = None
     for panel_index, (ax, (model, output_dir)) in enumerate(zip(axes, model_output_dirs)):
@@ -461,16 +454,9 @@ def plot_allosome_tracts_and_migration_matrices(population, model_output_dirs, o
     fig = plt.figure(figsize=(figure_width_inches, figure_height_inches), layout="constrained")
     fig_top, fig_bottom = fig.subfigures(2, 1, height_ratios=height_ratios, hspace=0.04)
 
-    # Top row: X-chromosome tract length distributions, one panel per model, sharing one legend and one
-    # population->color mapping (see _save_tract_length_comparison_figure).
+    # Top row: X-chromosome tract length distributions, one panel per model, sharing one legend.
     tract_axes = fig_top.subplots(1, 2)
-    all_pop_names = []
-    for _, output_dir in model_output_dirs:
-        _, _, read_path, _ = _resolve_output_paths(output_dir, output_filename_format, save_dir)
-        for name in _read_population_names(read_path("ancestry_per_individual")):
-            if name not in all_pop_names:
-                all_pop_names.append(name)
-    pop_colors = get_population_colors(sorted(all_pop_names))
+    pop_colors = POP_COLORS
 
     population_handles = None
     for panel_index, (ax, (model, output_dir)) in enumerate(zip(tract_axes, model_output_dirs)):
