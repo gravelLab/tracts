@@ -1,0 +1,6 @@
+tracts.lineage\_flow\_plots.plot\_migration\_time\_histograms
+=============================================================
+
+.. currentmodule:: tracts.lineage_flow_plots
+
+.. autofunction:: plot_migration_time_histograms

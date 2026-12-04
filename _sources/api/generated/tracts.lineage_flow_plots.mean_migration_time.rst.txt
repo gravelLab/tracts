@@ -1,0 +1,6 @@
+tracts.lineage\_flow\_plots.mean\_migration\_time
+=================================================
+
+.. currentmodule:: tracts.lineage_flow_plots
+
+.. autofunction:: mean_migration_time
