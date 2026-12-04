@@ -43,7 +43,7 @@ phis, rhos = [0, 0.5, 1], [(1, 3), (2, 2), (3, 1)]  # (rho_f, rho_m)
 Ls = {'autosome': 1.7928357829, 'X': 1.96}
 
 # Curves of the figures. Model: (label, color, line width, drawing order)
-style = {'PED': ('Ancestral-Pedigree', '#377eb8', 6, 0),
+style = {'PED': ('Ancestral-Pedigree (AP)', '#377eb8', 6, 0),
          'HDF': (r'Hybrid-DF ($T_P=2$)', '#a65628', 4, 3),
          'HDC': (r'Hybrid-DC ($T_P=2$)', '#f781bf', 2, 4),
          'DF': ('Dioecious-Fine (DF)', '#4daf4a', 4, 5),
