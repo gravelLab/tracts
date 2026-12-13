@@ -297,6 +297,26 @@ class OutputConfig(BaseModel):
     verbose_screen: int = 30
     log_scale: bool = True
 
+class ParentRunConfig(BaseModel):
+    """
+    Optional provenance metadata recording which prior run's optimal parameters a driver file's
+    ``start_params`` were copied from (e.g. written by ``create_hotstart_file.py`` to record the
+    M-model run a DC hotstart was started from). Purely informational: not read anywhere in the
+    inference pipeline itself, kept only for later analysis/tooling (e.g. detecting a hotstart
+    driver file that has gone stale relative to a newer parent run).
+
+    Attributes
+    ----------
+    optimal_parameters_file: str
+        Path (relative to the script/driver directory) to the ``*_optimal_parameters.txt`` file
+        the starting parameters were copied from.
+    likelihood: float
+        The parent run's log-likelihood, as reported in that file, at the time it was copied.
+    """
+    model_config = ConfigDict(extra="allow")
+    optimal_parameters_file: str
+    likelihood: float | None = None
+
 class InferenceConfig(BaseModel):
     """
     Configuration for the inference process. This determines the list of parameters that can be processed
@@ -320,6 +340,10 @@ class InferenceConfig(BaseModel):
         The configuration for the optimization process used in the inference.
     output: OutputConfig
         The configuration for the output of the inference process.
+    parent_run: ParentRunConfig | None
+        Optional provenance metadata (see ``ParentRunConfig``) recording the prior run that
+        ``start_params`` were copied from, if any. Ignored by the inference pipeline itself;
+        present purely for later analysis. Defaults to None (absent from the driver file).
     """
     model_config = ConfigDict(extra="forbid")
     samples: SamplesConfig
@@ -328,6 +352,7 @@ class InferenceConfig(BaseModel):
     bounds: ParamBoundsConfig = ParamBoundsConfig()
     optim: OptimizationConfig
     output: OutputConfig
+    parent_run: ParentRunConfig | None = None
 
 
 # --------------- Driver file setup ---------------
@@ -1028,6 +1053,56 @@ def parse_start_params(start_param_bounds, demographic_model: ParametrizedDemogr
         finally:
             demography_logger.setLevel(original_level)
 
+    def _describe_infeasibility(start_param_set: np.ndarray) -> str:
+        """
+        Build a human-readable description of why a candidate is infeasible: the parameter
+        values (and where they came from), the violation score, and any migration-matrix
+        rows summing above 1 or containing negative entries. Diagnostics are best-effort:
+        any error while computing them is reported rather than raised.
+        """
+        lines = ["Candidate parameter values:"]
+        for param_name, param_info in demographic_model.model_base_params.items():
+            if param_name in fixed_param_values:
+                origin = "fixed by caller, e.g. carried over from a previous optimization step"
+            elif param_name in demographic_model.params_fixed_by_ancestry:
+                origin = "fixed by ancestry proportions"
+            else:
+                origin = "from start_params"
+            lines.append(f"  {param_name} = {float(start_param_set[param_info.index])!r} ({origin})")
+        try:
+            lines.append(f"Violation score: {float(demographic_model.get_violation_score(start_param_set))!r} (must be >= 0).")
+        except Exception as e:
+            lines.append(f"Violation score could not be computed: {type(e).__name__}: {e}")
+        try:
+            params_for_matrices = start_param_set
+            if len(demographic_model.params_fixed_by_ancestry) > 0:
+                params_for_matrices = demographic_model.parameter_handler.compute_params_fixed_by_ancestry(start_param_set)
+            matrices = demographic_model.get_migration_matrices(params_for_matrices)
+            for matrix_name, matrix in matrices.items():
+                matrix = np.asarray(matrix)
+                row_sums = matrix.sum(axis=1)
+                for row in np.where(row_sums > 1)[0]:
+                    lines.append(f"  Migration matrix '{matrix_name}', generation {row}: "
+                                 f"row sums to {float(row_sums[row])!r} > 1 (row = {matrix[row]}).")
+                for row in np.where((matrix < 0).any(axis=1))[0]:
+                    lines.append(f"  Migration matrix '{matrix_name}', generation {row}: "
+                                 f"negative migration rate (row = {matrix[row]}).")
+        except Exception as e:
+            lines.append(f"Migration matrices could not be computed: {type(e).__name__}: {e}")
+        return "\n".join(lines)
+
+    # If no parameter is specified as a min:max range, every draw yields the same candidate,
+    # so resampling cannot help: check once and fail with a diagnostic if infeasible.
+    has_range = any(mode == "range" for mode, _ in parsed_specs.values())
+    deterministic_failure_message = (
+        "The starting parameters are infeasible, and no parameter in start_params is specified "
+        "as a min:max range, so resampling cannot produce a different candidate. "
+        "If some values were carried over from a previous optimization step, the fixed start "
+        "values may be incompatible with them (e.g. sex-bias values that were feasible with the "
+        "original rates but push a sex-specific rate past 0 or 1 after the rates moved). "
+        "Adjust the fixed start values, or specify a range (min:max) for some parameters."
+    )
+
     start_params = []
     max_attempts = max(1000, 100*repetitions)
     attempts = 0
@@ -1042,8 +1117,15 @@ def parse_start_params(start_param_bounds, demographic_model: ParametrizedDemogr
             demography_logger.setLevel(logging.ERROR)
             try:
                 candidate = demographic_model.parameter_handler.compute_params_fixed_by_ancestry(candidate)
-            except (ValueError, AssertionError):
+            except (ValueError, AssertionError) as e:
                 demography_logger.setLevel(original_level)
+                if not has_range:
+                    raise ValueError(
+                        "Could not compute the parameters fixed by ancestry proportions for the "
+                        f"starting parameters ({type(e).__name__}: {e}). No parameter in start_params "
+                        "is specified as a min:max range, so resampling cannot produce a different "
+                        "candidate. Adjust the fixed start values or specify a range (min:max)."
+                    ) from e
                 continue
             finally:
                 demography_logger.setLevel(original_level)
@@ -1065,11 +1147,140 @@ def parse_start_params(start_param_bounds, demographic_model: ParametrizedDemogr
 
         if _is_feasible(candidate):
             start_params.append(candidate)
+        elif not has_range:
+            raise ValueError(f"{deterministic_failure_message}\n{_describe_infeasibility(candidate)}")
 
     if len(start_params) < repetitions:
-        raise ValueError(f"Could not generate {repetitions} feasible starting parameter sets after {attempts} attempts. Try widening valid start ranges.")
-        
+        raise ValueError(
+            f"Could not generate {repetitions} feasible starting parameter sets after {attempts} attempts. "
+            "Try widening valid start ranges.\n"
+            f"Last rejected candidate:\n{_describe_infeasibility(candidate)}"
+        )
+
     return start_params
+
+
+def shrink_fixed_sex_bias_start_params(start_param_bounds, demographic_model: ParametrizedDemography,
+                                       sex_bias_param_names: list[str], fixed_param_values: dict[str, float],
+                                       margin: float = 1e-6) -> dict[str, float]:
+    r"""
+    Make fixed (non-range) sex-bias starting values compatible with the model constraints, given
+    fixed values for all other parameters (typically the best step 1 estimates).
+
+    Sex-bias starting values that are feasible with the user's starting rates can become infeasible
+    once step 1 has moved the rates, e.g. when the implicit (remainder) population's sex-specific
+    founding proportion :math:`1-\sum_i r_i^{\pm}` turns slightly negative. Since the starting values
+    are fixed, resampling cannot help. This function shrinks the sex-bias vector toward zero,
+    :math:`s \to \lambda s`, using the largest :math:`\lambda \in [0, 1]` that satisfies the model
+    constraints with a small margin.
+
+    The sex-specific rates :math:`r^{\pm} = r \mp s\,(1/2-|r-1/2|)` are linear in :math:`s`, so every
+    founder-sum constraint :math:`g = 1-\sum_i r_i^{\pm}` is linear in :math:`\lambda`:
+    :math:`g_c(\lambda) = g_c(0) + \lambda\,(g_c(1)-g_c(0))`. Each constraint
+    :math:`g_c(\lambda) \geq \text{margin}` therefore bounds :math:`\lambda` from one side, the
+    feasible set is an interval :math:`[\lambda_{lo}, \lambda_{hi}] \cap [0, 1]` obtained in closed
+    form, and :math:`\lambda_{hi}` (the start closest to the user's values) is used. When all
+    sex-bias parameters are shrunk, :math:`\lambda = 0` reproduces the step 1 rates and is always
+    feasible; when some sex-bias values are held fixed, the interval can be empty, in which case
+    no repair is made. If the margin cannot be met, the constraint boundary itself is used.
+
+    Repair is only attempted when every free sex-bias parameter has a fixed (single-number)
+    starting value: when a range is given, resampling in :func:`parse_start_params` handles
+    infeasible draws. It is also skipped when parameters are fixed by ancestry proportions, since
+    those are recomputed non-linearly from the others. Parameters present in ``fixed_param_values``
+    (e.g. sex-bias values fixed by the user) are never modified.
+
+    Parameters
+    ----------
+    start_param_bounds
+        The starting-parameter specification (as in :func:`parse_start_params`).
+    demographic_model: ParametrizedDemography
+        The demographic model.
+    sex_bias_param_names: list[str]
+        Names of the sex-bias parameters.
+    fixed_param_values: dict[str, float]
+        Fixed values for the other parameters.
+    margin: float
+        Minimum slack kept on each repaired constraint (capped at half the slack available at
+        :math:`\lambda = 0`).
+
+    Returns
+    -------
+    dict[str, float]
+        Repaired sex-bias starting values to add to ``fixed_param_values``. Empty when no repair is
+        needed or possible, in which case :func:`parse_start_params` behaves as before.
+    """
+    if len(demographic_model.params_fixed_by_ancestry) > 0:
+        return {}
+
+    if isinstance(start_param_bounds, Mapping):
+        start_values = dict(start_param_bounds)
+    elif callable(getattr(start_param_bounds, "model_dump", None)):
+        start_values = dict(start_param_bounds.model_dump())
+    else:
+        start_values = {name: getattr(start_param_bounds, name) for name in sex_bias_param_names
+                        if hasattr(start_param_bounds, name)}
+
+    free_sex_bias = [name for name in sex_bias_param_names if name not in fixed_param_values]
+    if not free_sex_bias:
+        return {}
+    if not all(isinstance(start_values.get(name), numbers.Number) for name in free_sex_bias):
+        return {}  # Some sex-bias start value is a range (or missing): let resampling handle it.
+
+    params = np.zeros(len(demographic_model.model_base_params))
+    for param_name, param_info in demographic_model.model_base_params.items():
+        if param_name in fixed_param_values:
+            params[param_info.index] = fixed_param_values[param_name]
+        elif param_name in free_sex_bias:
+            params[param_info.index] = float(start_values[param_name])
+        else:
+            return {}  # Not every parameter has a fixed value: cannot evaluate constraints.
+
+    sex_bias_indices = [demographic_model.model_base_params[name].index for name in free_sex_bias]
+
+    def _scaled(lam: float) -> np.ndarray:
+        scaled = params.copy()
+        scaled[sex_bias_indices] *= lam
+        return scaled
+
+    def _constraint_values(param_values: np.ndarray) -> list[float]:
+        return [constraint['expression']([demographic_model.get_param_value(param_name=name, params=param_values)
+                                          for name in constraint['param_subset']])
+                for constraint in demographic_model.constraints]
+
+    g0 = _constraint_values(_scaled(0.0))
+    g1 = _constraint_values(_scaled(1.0))
+    if min(g1, default=0.0) >= 0:
+        return {}  # Original start values already satisfy the constraints.
+
+    def _feasible_interval(target: float) -> tuple[float, float]:
+        # Each constraint g_c(lam) = g0_c + lam*(g1_c - g0_c) >= target bounds lam on one side.
+        lo, hi = 0.0, 1.0
+        for g0_c, g1_c in zip(g0, g1):
+            slope = g1_c - g0_c
+            if slope > 0:
+                lo = max(lo, (target - g0_c) / slope)
+            elif slope < 0:
+                hi = min(hi, (g0_c - target) / -slope)
+            elif g0_c < target:
+                return 1.0, 0.0  # Constraint unaffected by sex bias and violated: empty interval.
+        return lo, hi
+
+    lo, hi = _feasible_interval(margin)
+    if lo > hi:
+        lo, hi = _feasible_interval(0.0)  # Too tight for the margin: settle for the boundary.
+    if lo > hi:
+        return {}  # No uniform shrink satisfies the constraints: leave it to parse_start_params' diagnostic.
+
+    lam = float(hi)  # Largest feasible factor: closest to the user's start values.
+    repaired = {name: float(params[index]) * lam for name, index in zip(free_sex_bias, sex_bias_indices)}
+    original = {name: float(params[index]) for name, index in zip(free_sex_bias, sex_bias_indices)}
+    _print_and_log(
+        f"Fixed starting sex-bias values {original} are infeasible with the step 1 estimates "
+        f"(a sex-specific founding proportion would be negative). Shrinking them toward 0 by a "
+        f"factor {lam:.8g}: {repaired}."
+    )
+    return repaired
 
 
 def parse_param_bounds(param_bounds, demographic_model: ParametrizedDemography) -> None:
@@ -1731,15 +1942,56 @@ def _get_params_for_newly_explicit_population(old_demographic_model: Parametrize
     return start_param_updates, fixed_param_values
 
 
+def step_1_sex_bias_start_value(start_param_bounds, param_name: str, param_bounds: tuple[float, float]) -> float:
+    """
+    Returns the value at which a free sex-bias parameter is held fixed during step 1 of a
+    two-step optimization:
+
+    * a single number in ``start_params`` (e.g. a hotstart from a previous optimum) is used as-is;
+    * a ``"min:max"`` range in ``start_params`` gives its midpoint ``(min + max) / 2``;
+    * if the parameter is absent from ``start_params``, the midpoint of its admissible bounds
+      (0 for the default ``(-1, 1)``) is used.
+
+    Parameters
+    ----------
+    start_param_bounds:
+        The driver's ``start_params`` (a Pydantic model, mapping, or attribute-style object).
+    param_name: str
+        The sex-bias parameter's name.
+    param_bounds: tuple[float, float]
+        The parameter's admissible bounds, used when no start value is provided.
+
+    Returns
+    -------
+    float
+        The step 1 value of the sex-bias parameter.
+    """
+    if isinstance(start_param_bounds, Mapping):
+        user_value = start_param_bounds.get(param_name)
+    else:
+        user_value = getattr(start_param_bounds, param_name, None)
+
+    if user_value is None:
+        return float(np.mean(param_bounds))
+    if isinstance(user_value, numbers.Number):
+        return float(user_value)
+    try:
+        low, high = (float(bound) for bound in str(user_value).split(':'))
+    except ValueError as e:
+        raise ValueError(f"Initial value for '{param_name}' must be specified as min:max or a single value, got {user_value!r}.") from e
+    return (low + high) / 2
+
+
 def compute_physical_start_params(driver_spec: InferenceConfig, demographic_model: ParametrizedDemography | ParametrizedDemographySexBiased,
                                   sex_bias_param_names: list[str], non_sex_bias_param_names: list[str],
                                   step_label: str = "step 1") -> list[np.ndarray]:
     """
     Computes physical starting parameters to optimize from. When
     ``driver_spec.optim.two_steps_optimization`` is True, only non-sex-bias parameters are
-    sampled (sex-bias parameters are fixed at the midpoint of their admissible bounds -- 0 with
-    the default ``(-1, 1)`` bounds, or the midpoint of a user-narrowed range that may exclude 0,
-    see ``bounds``; or at any user-provided fixed value), matching step 1's parameter subset, and
+    sampled (sex-bias parameters are fixed at the midpoint of their ``start_params`` range, at
+    their ``start_params`` value if a single value is given, or at the midpoint of their admissible
+    bounds if no start value is given -- see ``step_1_sex_bias_start_value``; or at any
+    ``fix_parameters_by_value`` value), matching step 1's parameter subset, and
     identical starting points are collapsed into one (see ``collapse_identical_start_params``).
     Otherwise, all parameters are sampled/fixed according to
     ``driver_spec.optim.fix_parameters_by_value`` alone.
@@ -1765,13 +2017,14 @@ def compute_physical_start_params(driver_spec: InferenceConfig, demographic_mode
         The physical starting parameters to optimize from.
     """
     if driver_spec.optim.two_steps_optimization:
-        # Fix free sex-bias parameters at the midpoint of their admissible bounds for step 1's
-        # non-sex-bias optimization. With the default sex-bias bounds (-1, 1) the midpoint is 0
-        # (the historical default); with user-narrowed bounds (see ``bounds``) that exclude 0, the
-        # midpoint keeps the fixed value inside the admissible range, so feasible starting
-        # parameters can still be sampled.
+        # Fix free sex-bias parameters for step 1's non-sex-bias optimization at the midpoint of
+        # their user-provided starting range (see ``step_1_sex_bias_start_value``): a single value
+        # is used as-is (e.g. a hotstart from a previous optimum), a "min:max" range gives its
+        # midpoint, and a missing start value falls back to the midpoint of the admissible bounds.
         midpoint_sex_bias = {
-            name: float(np.mean(demographic_model.model_base_params[name].bounds))
+            name: step_1_sex_bias_start_value(start_param_bounds=driver_spec.start_params,
+                                              param_name=name,
+                                              param_bounds=demographic_model.model_base_params[name].bounds)
             for name in sex_bias_param_names
             if name not in driver_spec.optim.fix_parameters_by_value.keys()
         }
@@ -2187,6 +2440,30 @@ def _plot_migration_matrices(migration_matrix_f: np.ndarray, migration_matrix_m:
     fig.savefig(output_path, dpi=300, bbox_inches="tight")
     png_path = os.path.splitext(output_path)[0] + ".png"
     fig.savefig(png_path, dpi=300, bbox_inches="tight")
+
+
+def _plot_migration_lineages(migration_matrix_f: np.ndarray, migration_matrix_m: np.ndarray, pop_labels: list,
+                             pop_colors: dict, with_allosomes: bool, output_path: str):
+    """
+    Saves the migration lineage plot (see :func:`~tracts.lineage_flow_plots.plot_sex_biased_migration_lineages`)
+    to ``output_path``, with a ``.png`` copy. The X chromosome panel is drawn only when allosomes are modelled and
+    the female and male migration matrices differ (otherwise its lineage flows are those of the autosomes).
+    Warnings raised while drawing (e.g. lineages never assigned to a source population) are logged.
+    """
+    # Imported here: tracts.lineage_flow_plots imports get_population_colors from this module.
+    from tracts.lineage_flow_plots import plot_sex_biased_migration_lineages
+
+    sex_biased = with_allosomes and not np.allclose(migration_matrix_f, migration_matrix_m)
+    chromosomes = ("autosome", "X") if sex_biased else ("autosome",)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        fig, _ = plot_sex_biased_migration_lineages(migration_matrix_f, migration_matrix_m, pop_labels,
+                                                    chromosomes=chromosomes, colors=pop_colors)
+    for w in caught:
+        logger.warning(f"Migration lineage plot: {w.message}")
+    fig.savefig(output_path, dpi=300, bbox_inches="tight")
+    fig.savefig(os.path.splitext(output_path)[0] + ".png", dpi=300, bbox_inches="tight")
+    plt.close(fig)
 
 
 def _draw_migration_matrices(fig, ax1, ax2, migration_matrix_f: np.ndarray, migration_matrix_m: np.ndarray,
@@ -2617,6 +2894,7 @@ _OUTPUT_SUBDIRS: dict[str, str] = {
     'optimal_parameters.txt': 'optimal_model',
 
     'migration_matrices.pdf': 'optimal_model/figures',
+    'migration_lineages.pdf': 'optimal_model/figures',
 }
 
 
@@ -2955,6 +3233,14 @@ def output_simulation_data_sex_biased(sample_population: Population,
                             migration_matrix_m=male_matrix,
                             pop_labels=pop_names,
                             output_path=str(_get_output_path(output_dir, output_filename_format, "migration_matrices.pdf")))
+
+    # --- Produce migration lineages plot
+    _plot_migration_lineages(migration_matrix_f=female_matrix,
+                             migration_matrix_m=male_matrix,
+                             pop_labels=pop_names,
+                             pop_colors=pop_colors,
+                             with_allosomes=ad_model_allosomes is not None,
+                             output_path=str(_get_output_path(output_dir, output_filename_format, "migration_lineages.pdf")))
 
     # --- Produce plot for autosomes ---
     _plot_panel(

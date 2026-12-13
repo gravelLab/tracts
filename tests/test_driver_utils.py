@@ -1,7 +1,7 @@
 from tracts.driver_utils import locate_file_path
-from tracts.driver_utils import parse_chromosomes, parse_start_params, _scale_select_indices, get_time_scaled_model_func, get_time_scaled_model_bounds
+from tracts.driver_utils import parse_chromosomes, parse_start_params, shrink_fixed_sex_bias_start_params, _scale_select_indices, get_time_scaled_model_func, get_time_scaled_model_bounds
 from tracts.driver_utils import parse_param_bounds, _print_param_bounds_table, check_optimal_params_near_bounds
-from tracts.driver_utils import SamplesConfig, InferenceConfig, ParamBoundsConfig
+from tracts.driver_utils import SamplesConfig, InferenceConfig, ParamBoundsConfig, StartParamsConfig
 from tracts.driver_utils import load_demographic_model_from_driver
 from tracts.driver_utils import load_population
 from tracts.driver_utils import compute_remainder_params
@@ -247,7 +247,7 @@ class TestParseStartParams:
         mock_model.parameter_handler = Mock()
         mock_model.get_violation_score.return_value = -1
 
-        start_bounds = Mock(param1=0.5)
+        start_bounds = Mock(param1="0.2:0.9")
 
         with pytest.raises(
             ValueError,
@@ -260,7 +260,65 @@ class TestParseStartParams:
                 demographic_model=mock_model
             )
 
-        assert mock_model.get_violation_score.call_count == 1000
+        # 1000 feasibility checks, plus one more for the diagnostic of the last candidate.
+        assert mock_model.get_violation_score.call_count == 1001
+
+    def test_parse_start_params_fixed_values_infeasible_fails_immediately(self):
+        """
+        When no parameter is specified as a range, every draw is identical, so an infeasible
+        candidate must raise immediately with a diagnostic instead of resampling 1000 times.
+        """
+        mock_model = Mock()
+        mock_model.model_base_params = {
+            'param1': Mock(index=0, bounds=[0.1, 1.0]),
+            'param2': Mock(index=1, bounds=[0.1, 1.0]),
+        }
+        mock_model.params_fixed_by_ancestry = []
+        mock_model.parameter_handler = Mock()
+        mock_model.get_violation_score.return_value = -2e-5
+        mock_model.get_migration_matrices.return_value = {
+            'pop_male': np.array([[0.0, 0.0], [0.6, 0.40002]]),
+            'pop_female': np.array([[0.0, 0.0], [0.5, 0.5]]),
+        }
+
+        start_bounds = Mock(param1=0.5)
+
+        with pytest.raises(ValueError, match=r"no parameter in start_params is specified as a min:max range") as exc_info:
+            parse_start_params(
+                start_param_bounds=start_bounds,
+                repetitions=3,
+                seed=42,
+                demographic_model=mock_model,
+                sample_param_names={'param1'},
+                fixed_param_values={'param2': 0.3},
+            )
+
+        message = str(exc_info.value)
+        assert "param1 = 0.5 (from start_params)" in message
+        assert "param2 = 0.3 (fixed by caller" in message
+        assert "'pop_male', generation 1: row sums to" in message
+        assert "pop_female" not in message
+        # One feasibility check plus one for the diagnostic; no resampling.
+        assert mock_model.get_violation_score.call_count == 2
+
+    def test_parse_start_params_fixed_values_feasible_returns_repetitions(self):
+        """
+        Fixed (non-range) feasible start values are still returned once per repetition.
+        """
+        mock_model = Mock()
+        mock_model.model_base_params = {'param1': Mock(index=0, bounds=[0.1, 1.0])}
+        mock_model.params_fixed_by_ancestry = []
+        mock_model.parameter_handler = Mock()
+        mock_model.get_violation_score.return_value = 0.1
+
+        result = parse_start_params(
+            start_param_bounds=Mock(param1=0.5),
+            repetitions=3,
+            seed=42,
+            demographic_model=mock_model,
+        )
+        assert len(result) == 3
+        assert all(r[0] == 0.5 for r in result)
 
     def test_parse_start_params_range_values(self):
         """
@@ -604,13 +662,13 @@ class TestCheckOptimalParamsNearBounds:
 class TestComputePhysicalStartParamsSexBiasMidpoint:
     """
     In two-step optimization, compute_physical_start_params fixes free sex-bias parameters for
-    step 1 at the midpoint of their admissible bounds (0 for the default (-1, 1) bounds), so that
-    a user-narrowed bound excluding 0 still yields feasible starting parameters.
+    step 1 at the midpoint of their start_params range, at their start_params value if a single
+    value is given, or (when absent from start_params) at the midpoint of their admissible bounds.
     """
 
-    def _driver_spec(self, fix_by_value=None):
+    def _driver_spec(self, fix_by_value=None, start_params=None):
         return SimpleNamespace(
-            start_params=SimpleNamespace(),
+            start_params=start_params if start_params is not None else SimpleNamespace(),
             optim=SimpleNamespace(
                 two_steps_optimization=True,
                 repetitions=1,
@@ -665,6 +723,42 @@ class TestComputePhysicalStartParamsSexBiasMidpoint:
 
         # sb_fixed keeps its user-specified value; only sb_narrow gets the midpoint default.
         assert captured["fixed_param_values"] == {"sb_narrow": 0.5, "sb_fixed": 0.9}
+
+    def test_start_params_scalar_and_range_set_step_1_value(self):
+        """
+        A single start value (hotstart) is used as-is in step 1, a "min:max" range gives its
+        midpoint, and a parameter absent from start_params falls back to the bounds midpoint.
+        """
+        model = self._model({"sb_scalar": (-1, 1), "sb_range": (-1, 1), "sb_missing": (0.2, 0.8)})
+        captured = {}
+
+        def fake_parse_start_params(**kwargs):
+            captured.update(kwargs)
+            return [np.array([0.0])]
+
+        start_params = StartParamsConfig(sb_scalar=-0.999, sb_range="0.8:.999")
+        with patch.object(driver_utils, "parse_start_params", side_effect=fake_parse_start_params), \
+             patch.object(driver_utils, "collapse_identical_start_params", side_effect=lambda sp, label: sp):
+            driver_utils.compute_physical_start_params(
+                driver_spec=self._driver_spec(start_params=start_params),
+                demographic_model=model,
+                sex_bias_param_names=["sb_scalar", "sb_range", "sb_missing"],
+                non_sex_bias_param_names=[],
+            )
+
+        assert captured["fixed_param_values"] == pytest.approx({"sb_scalar": -0.999, "sb_range": 0.8995, "sb_missing": 0.5})
+
+    @pytest.mark.parametrize("start_params", [
+        {"sb": "-0.99:0"},
+        SimpleNamespace(sb="-0.99:0"),
+        StartParamsConfig(sb="-0.99:0"),
+    ])
+    def test_step_1_sex_bias_start_value_accepts_all_start_param_containers(self, start_params):
+        assert driver_utils.step_1_sex_bias_start_value(start_params, "sb", (-1, 1)) == pytest.approx(-0.495)
+
+    def test_step_1_sex_bias_start_value_rejects_malformed_spec(self):
+        with pytest.raises(ValueError, match="min:max or a single value"):
+            driver_utils.step_1_sex_bias_start_value({"sb": "0.1:0.2:0.3"}, "sb", (-1, 1))
 
 
 class TestScaleSelectIndices:
@@ -1433,3 +1527,81 @@ class TestReportGenerationZeroWarningForOptimalParams:
 
         captured = capsys.readouterr()
         assert captured.out == ""
+
+
+class TestShrinkFixedSexBiasStartParams:
+    """
+    Tests for shrink_fixed_sex_bias_start_params: closed-form repair of fixed sex-bias starting
+    values that become infeasible with step 1 rates (regression for PEL_ppp_DC_hotstart).
+    """
+    MODEL_PATH = Path(__file__).resolve().parent.parent / "example" / "3pops_sexbiased" / "models" / "ppp.yaml"
+    SEX_BIAS = ['REUR_sex_bias', 'RAMR_sex_bias']
+    # Step 1 estimates from PEL_ppp_DC_hotstart.
+    STEP_1 = {'REUR': 0.19821988634770937, 'RAMR': 0.7740064313652129, 't': 7.166872393889931}
+
+    @pytest.fixture
+    def model(self):
+        from tracts.demography.parametrized_demography_sex_biased import ParametrizedDemographySexBiased
+        return ParametrizedDemographySexBiased.load_from_YAML(str(self.MODEL_PATH), implicit_population='AFR')
+
+    def _params(self, model, values):
+        params = np.zeros(len(model.model_base_params))
+        for name, info in model.model_base_params.items():
+            params[info.index] = values[name]
+        return params
+
+    def test_infeasible_fixed_sex_bias_is_shrunk_to_feasible(self, model):
+        start = {'REUR_sex_bias': -0.9939632603565811, 'RAMR_sex_bias': 0.7488087450421441}
+        assert model.get_violation_score(self._params(model, {**self.STEP_1, **start})) < 0
+
+        repaired = shrink_fixed_sex_bias_start_params(start_param_bounds=start, demographic_model=model,
+                                                      sex_bias_param_names=self.SEX_BIAS,
+                                                      fixed_param_values=dict(self.STEP_1))
+        assert set(repaired) == set(self.SEX_BIAS)
+        params = self._params(model, {**self.STEP_1, **repaired})
+        assert model.get_violation_score(params) >= 0
+        constraint_values = [c['expression']([model.get_param_value(n, params) for n in c['param_subset']])
+                             for c in model.constraints]
+        assert min(constraint_values) == pytest.approx(1e-6, rel=1e-6)  # margin kept on the active constraint
+        # Uniform shrink toward 0, and the change is minimal.
+        lam = repaired['REUR_sex_bias'] / start['REUR_sex_bias']
+        assert 0.999 < lam < 1
+        assert repaired['RAMR_sex_bias'] == pytest.approx(lam * start['RAMR_sex_bias'], rel=1e-12)
+
+        # parse_start_params now succeeds with the repaired values.
+        result = parse_start_params(start_param_bounds=start, demographic_model=model, repetitions=1, seed=1,
+                                    sample_param_names=set(self.SEX_BIAS),
+                                    fixed_param_values={**self.STEP_1, **repaired})
+        assert len(result) == 1
+
+    def test_feasible_fixed_sex_bias_is_unchanged(self, model):
+        start = {'REUR_sex_bias': -0.99, 'RAMR_sex_bias': 0.7488087450421441}
+        assert shrink_fixed_sex_bias_start_params(start_param_bounds=start, demographic_model=model,
+                                                  sex_bias_param_names=self.SEX_BIAS,
+                                                  fixed_param_values=dict(self.STEP_1)) == {}
+
+    def test_ranged_sex_bias_is_not_repaired(self, model):
+        start = {'REUR_sex_bias': "-1:-0.99", 'RAMR_sex_bias': 0.7488087450421441}
+        assert shrink_fixed_sex_bias_start_params(start_param_bounds=start, demographic_model=model,
+                                                  sex_bias_param_names=self.SEX_BIAS,
+                                                  fixed_param_values=dict(self.STEP_1)) == {}
+
+    def test_user_fixed_sex_bias_is_not_modified(self, model):
+        start = {'REUR_sex_bias': -0.9939632603565811, 'RAMR_sex_bias': 0.7488087450421441}
+        fixed = {**self.STEP_1, 'RAMR_sex_bias': start['RAMR_sex_bias']}
+        repaired = shrink_fixed_sex_bias_start_params(start_param_bounds=start, demographic_model=model,
+                                                      sex_bias_param_names=self.SEX_BIAS,
+                                                      fixed_param_values=fixed)
+        assert set(repaired) == {'REUR_sex_bias'}
+        params = self._params(model, {**fixed, **repaired})
+        assert model.get_violation_score(params) >= 0
+
+    def test_unrepairable_when_infeasible_without_free_sex_bias(self, model):
+        # With REUR_sex_bias fixed by the user at -0.994, male EUR+AMR exceeds 1 even when
+        # RAMR_sex_bias is shrunk to 0, so no repair is possible: return {} and let
+        # parse_start_params raise its diagnostic.
+        start = {'REUR_sex_bias': -0.9939632603565811, 'RAMR_sex_bias': 0.7488087450421441}
+        fixed = {**self.STEP_1, 'REUR_sex_bias': start['REUR_sex_bias']}
+        assert shrink_fixed_sex_bias_start_params(start_param_bounds=start, demographic_model=model,
+                                                  sex_bias_param_names=self.SEX_BIAS,
+                                                  fixed_param_values=fixed) == {}
