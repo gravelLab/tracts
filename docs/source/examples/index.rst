@@ -6,7 +6,7 @@ This section shows how to use ``tracts`` on a real dataset. It analyzes a single
 .. admonition:: Reproducing the 1000 Genomes analyses of the paper
    :class: tip
 
-   The data used in these examples are not the same as the data analyzed in the ``tracts`` paper. Here, the ASW local ancestry calls are trio-phased, whereas the paper uses the population-phased local ancestry calls from the same 1000 Genomes release. The full analysis of the six admixed populations of the 1000 Genomes Project (ACB, ASW, CLM, MXL, PEL and PUR) presented in the paper is available in the folder `example/3pops_sexbiased <https://github.com/gravelLab/tracts/tree/devel/example/3pops_sexbiased>`_ of the GitHub repository. Its README explains how to download the data, run the inference and produce the tables and figures.
+   The data used in these examples are not the same as the data analyzed in the ``tracts`` paper. Here, the ASW local ancestry calls are trio-phased, whereas the paper uses the population-phased local ancestry calls from the same 1000 Genomes release. The full analysis of the six admixed populations of the 1000 Genomes Project (ACB, ASW, CLM, MXL, PEL and PUR) presented in the paper is available in the folder `example/3pops_sexbiased <https://github.com/gravelLab/tracts/tree/master/example/3pops_sexbiased>`_ of the GitHub repository. Its README explains how to download the data, run the inference and produce the tables and figures.
 
 Data
 ----
@@ -41,82 +41,31 @@ Example analyses
 Demographic models
 ------------------
 
-In this section, we consider three demographic models of varying complexity. The corresponding YAML files are specified below.
+The ASW examples fit three demographic models of increasing complexity, with source populations EUR, AFR and AMR (Americas). Their YAML files are in the folder ``example/documentation_examples/models`` of the repository, and are shown below.
 
 One pulse model
 ^^^^^^^^^^^^^^^
 
-The following model is written in the file ``ppp.yaml``.
+Used by ``ASW_one_pulse.yaml``. The admixed population is founded :math:`t` generations ago by EUR, AMR and AFR, with no subsequent migration (file ``ppp.yaml``):
 
-.. code-block:: yaml
-
-   model_name: One pulse
-   description: Represents a population X founded t generations ago by EUR, NAT, and AFR.
-   time_units: generations
-   demes:
-      - name: EUR
-      - name: AFR
-      - name: NAT
-      - name: X
-   ancestors: [EUR, NAT, AFR]
-   proportions: [REUR, RNAT, RAFR]
-   start_time: t
+.. literalinclude:: ../../../example/documentation_examples/models/ppp.yaml
+   :language: yaml
 
 Two pulses model
 ^^^^^^^^^^^^^^^^
 
-The following model is written in the file ``ppp_pxx.yaml``.
+Used by ``ASW_two_pulses.yaml``. Founding pulse from EUR, AMR and AFR :math:`t_1` generations ago, followed by a second EUR pulse :math:`t_2` generations ago (file ``ppp_pxx.yaml``):
 
-.. code-block:: yaml
-
-   model_name: Two pulses
-   description: A population X founded t1 generations ago by EUR, AFR, and NAT, then subsequent EUR migration.
-   time_units: generations
-   demes:
-      - name: EUR
-      - name: AFR
-      - name: NAT
-      - name: X
-   ancestors: [EUR, NAT, AFR]
-   proportions: [REUR, RNAT, RAFR]
-   start_time: t1
-
-   pulses:
-      - sources: [EUR]
-        dest: X
-        proportions: [REUR2]
-        time: t2
-
+.. literalinclude:: ../../../example/documentation_examples/models/ppp_pxx.yaml
+   :language: yaml
 
 Three pulses model
 ^^^^^^^^^^^^^^^^^^
 
-The following model is written in the file ``ppp_xxp_pxx.yaml``.
+Used by ``ASW_three_pulses.yaml``. Founding pulse from EUR and AMR :math:`t_1` generations ago, followed by an AFR pulse :math:`t_2` generations ago and a second EUR pulse :math:`t_3` generations ago (file ``ppx_xxp_pxx.yaml``):
 
-.. code-block:: yaml
-
-   model_name: Three pulses
-   description: A demes model with flexible parameters. Represents a population X founded t1 generations ago by EUR and NAT, then subsequent AFR migration,
-   then subsequent EUR migration.
-   time_units: generations
-   demes:
-      - name: EUR
-      - name: NAT
-      - name: targetpop
-   ancestors: [EUR, NAT]
-   proportions: [REUR, RNAT]
-   start_time: t1
-
-   pulses:
-      - sources: [AFR]
-        dest: targetpop
-        proportions: [RAFR]
-        time: t2
-
-      - sources: [EUR]
-        dest: targetpop
-        proportions: [REUR2]
-        time: t3
+.. literalinclude:: ../../../example/documentation_examples/models/ppx_xxp_pxx.yaml
+   :language: yaml
 
 
 .. toctree::
