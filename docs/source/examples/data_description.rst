@@ -6,7 +6,7 @@ Data description
 Overview
 --------
 
-The data used in this section, available in the folder `example/documentation_examples/ASW/ASW_TrioPhased <https://github.com/gravelLab/tracts/tree/devel/example/documentation_examples/ASW/ASW_TrioPhased>`_ of the GitHub repository, are haploid local ancestry inference (LAI) tracts for the ASW population, one of the Phase 3 admixed populations from the 1000 Genomes Project. The data were generated in 2014 by the 1000 Genomes Project Admixture Working Group and downloaded from the official FTP server on December 5, 2025. All tracts were generated with respect to hg19.
+The data used in this section, available in the folder `example/documentation_examples/ASW/ASW_TrioPhased <https://github.com/gravelLab/tracts/tree/master/example/documentation_examples/ASW/ASW_TrioPhased>`_ of the GitHub repository, are haploid local ancestry inference (LAI) tracts for the ASW population, one of the Phase 3 admixed populations from the 1000 Genomes Project. The data were generated in 2014 by the 1000 Genomes Project Admixture Working Group and downloaded from the official FTP server on December 5, 2025. All tracts were generated with respect to hg19.
 
 Data source:
 https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/technical/working/20140818_ancestry_deconvolution/.
