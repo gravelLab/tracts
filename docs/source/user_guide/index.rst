@@ -425,7 +425,7 @@ FAQ
 
 .. dropdown:: When I have a single pulse of admixture, I would expect an exponential distribution of tract length, which is not observed. Why is that?
 
-   Since ancestry tracts cannot extend beyond chromosomes, ``tracts`` transforms the Phase-Type distribution to consider the observed tracts `on a finite interval`. This yields a departure from an exponential distribution in the one-pulse case. See the paper for details on this transformation.
+   Since ancestry tracts cannot extend beyond chromosomes, ``tracts`` transforms the Phase-Type distribution to consider the observed tracts `on a finite interval`. This yields a departure from an exponential distribution in the one-pulse case. See `the paper <https://doi.org/10.64898/2026.12.16.773803>`_ for details on this transformation.
 
 .. dropdown:: Individuals in my population vary considerably in their ancestry proportion. Is that a problem?
 

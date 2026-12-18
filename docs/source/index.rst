@@ -75,7 +75,7 @@ You can now import tracts as a python package.
 The papers
 ----------
 
-A detailed introduction to the models and methods presented in ``tracts 2.0`` is available in `this paper (in preparation) </path/to/paper>`_. ``tracts 1.0`` is based on `this paper <https://pubmed.ncbi.nlm.nih.gov/22491189/>`_.
+A detailed introduction to the models and methods presented in ``tracts 2.0`` is available in `this preprint <https://doi.org/10.64898/2026.12.16.773803>`_. ``tracts 1.0`` is based on `this paper <https://pubmed.ncbi.nlm.nih.gov/22491189/>`_.
 
 ----
 

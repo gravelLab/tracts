@@ -6,7 +6,7 @@ This section shows how to use ``tracts`` on a real dataset. It analyzes a single
 .. admonition:: Reproducing the 1000 Genomes analyses of the paper
    :class: tip
 
-   The data used in these examples are not the same as the data analyzed in the ``tracts`` paper. Here, the ASW local ancestry calls are trio-phased, whereas the paper uses the population-phased local ancestry calls from the same 1000 Genomes release. The full analysis of the six admixed populations of the 1000 Genomes Project (ACB, ASW, CLM, MXL, PEL and PUR) presented in the paper is available in the folder `example/3pops_sexbiased <https://github.com/gravelLab/tracts/tree/master/example/3pops_sexbiased>`_ of the GitHub repository. Its README explains how to download the data, run the inference and produce the tables and figures.
+   The data used in these examples are not the same as the data analyzed in the `tracts 2.0 paper <https://doi.org/10.64898/2026.12.16.773803>`_. Here, the ASW local ancestry calls are trio-phased, whereas the paper uses the population-phased local ancestry calls from the same 1000 Genomes release. The full analysis of the six admixed populations of the 1000 Genomes Project (ACB, ASW, CLM, MXL, PEL and PUR) presented in the paper is available in the folder `example/3pops_sexbiased <https://github.com/gravelLab/tracts/tree/master/example/3pops_sexbiased>`_ of the GitHub repository. Its README explains how to download the data, run the inference and produce the tables and figures.
 
 Data
 ----
