@@ -1,0 +1,6 @@
+tracts.lineage\_flow\_plots.migration\_time\_distribution
+=========================================================
+
+.. currentmodule:: tracts.lineage_flow_plots
+
+.. autofunction:: migration_time_distribution
