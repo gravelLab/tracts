@@ -30,7 +30,7 @@ $\texttt{tracts}$ is currently not distributed on PyPi or Conda.
 A comprehensive user guide for $\texttt{tracts 2.0}$, including tutorials and illustrative examples, is available at [https://gravellab.github.io/tracts/](https://gravellab.github.io/tracts/).
 
 ### The papers
-A detailed introduction to the models and methods presented in $\texttt{tracts 2.0}$ is available in [this paper (_in preparation_)](). $\texttt{tracts 1.0}$ is based on [this paper](https://pubmed.ncbi.nlm.nih.gov/22491189/). 
+A detailed introduction to the models and methods presented in $\texttt{tracts 2.0}$ is available in [this preprint](https://doi.org/10.64898/2026.12.16.773803). $\texttt{tracts 1.0}$ is based on [this paper](https://pubmed.ncbi.nlm.nih.gov/22491189/). 
 
 ### Contact
 

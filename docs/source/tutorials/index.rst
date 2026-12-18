@@ -1,7 +1,7 @@
 Phase-type models
 =================
 
-In this section, we present a tutorial for computing and illustrating Phase-Type distributions under the different admixture models implemented in ``tracts``. In ``tracts 2.0``, several new models are introduced with increasing levels of complexity. These models arise as successive simplifications of each other, starting from the so-called `pedigree-wide` and `ancestral-pedigree` models presented in the paper, but not implemented due to their high computational complexity.
+In this section, we present a tutorial for computing and illustrating Phase-Type distributions under the different admixture models implemented in ``tracts``. In ``tracts 2.0``, several new models are introduced with increasing levels of complexity. These models arise as successive simplifications of each other, starting from the so-called `pedigree-wide` and `ancestral-pedigree` models presented in `the paper <https://doi.org/10.64898/2026.12.16.773803>`_, but not implemented due to their high computational complexity.
 
 At each stage of simplification, the state space is reduced by grouping states into super-states, and transitions between these super-states are assumed to be Markovian. In ``tracts 2.0``, we implement the last three stages of this simplification process: the `Dioecious-Fine` (DF) model, the `Dioecious-Coarse` (DC) model, and the `Monoecious` (M) model, the latter of which was already available in ``tracts 1.0``. Note that, unlike the Monoecious model, the Dioecious models introduced in this version allow for modelling admixture on the X chromosome. For further details, we refer the reader to the ``tracts 2.0`` paper.
 
