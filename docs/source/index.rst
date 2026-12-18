@@ -77,6 +77,27 @@ The papers
 
 A detailed introduction to the models and methods presented in ``tracts 2.0`` is available in `this preprint <https://doi.org/10.64898/2026.12.16.773803>`_. ``tracts 1.0`` is based on `this paper <https://pubmed.ncbi.nlm.nih.gov/22491189/>`_.
 
+.. admonition:: How to cite
+   :class: tip
+
+   If you use ``tracts 2.0``, please cite:
+
+   González-Delgado, J., Serdiuk, A., Krim-Yee, V. and Gravel, S. (2026). Sex-biased population genetic models of local ancestry: a phase-type distribution approach. *bioRxiv*. `doi:10.64898/2026.12.16.773803 <https://doi.org/10.64898/2026.12.16.773803>`_
+
+   .. dropdown:: BibTeX
+
+      .. code-block:: bibtex
+
+         @article{GonzalezDelgado2026tracts,
+           title     = {Sex-biased population genetic models of local ancestry: a phase-type distribution approach},
+           author    = {Gonz{\'a}lez-Delgado, Javier and Serdiuk, Andrii and Krim-Yee, Victor and Gravel, Simon},
+           journal   = {bioRxiv},
+           year      = {2026},
+           doi       = {10.64898/2026.12.16.773803},
+           url       = {https://doi.org/10.64898/2026.12.16.773803},
+           note      = {Preprint}
+         }
+
 ----
 
 .. admonition:: Updates in ``tracts 2.0``
